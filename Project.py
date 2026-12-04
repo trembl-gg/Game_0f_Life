@@ -10,6 +10,7 @@ class GameOfLife:
         self.board = [0] * 2025
         self.previous_states = set()
         self.is_running = False
+        self.after_id = None
         self.speed = 500  
         self.max_score = 0  
         self.shape_default = 0
@@ -78,8 +79,8 @@ class GameOfLife:
     def update_speed(self, value):
         self.speed = int(value)
         if self.is_running:
-            self.pause_game()
-            self.resume_game()
+            self._cancel_tick()
+            self._schedule_tick()
         
     def create_buttons(self):
         self.rects = []
@@ -204,48 +205,46 @@ class GameOfLife:
         self.update_score()
 
     def count_neighbors(self, i):
-        result = 0
-        directions = [-46, -45, -44, -1, 1, 44, 45, 46]
-        for n in directions:
-            neighbor_index = i + n
-            if neighbor_index >= 0 and neighbor_index < 2025:
-                result += self.board[neighbor_index]
-        return result
-    
+        row, col = divmod(i, 45)
+        return sum(
+            self.board[neighbor_row * 45 + neighbor_col]
+            for neighbor_row in range(max(0, row - 1), min(45, row + 2))
+            for neighbor_col in range(max(0, col - 1), min(45, col + 2))
+            if (neighbor_row, neighbor_col) != (row, col)
+        )
+
+    def _schedule_tick(self):
+        if self.is_running and self.after_id is None:
+            self.after_id = self.WINDOW.after(self.speed, self.logic_game_life)
+
+    def _cancel_tick(self):
+        if self.after_id is not None:
+            self.WINDOW.after_cancel(self.after_id)
+            self.after_id = None
+
     def logic_game_life(self):
+        self.after_id = None
         if not self.is_running:
-            self.WINDOW.after(self.speed, self.logic_game_life)
             return
-        self.new_board = [0] * 2025
-        for i in range(2025):
-            count = self.count_neighbors(i)
-            if self.board[i] == 1:
-                if count < 2 or count > 3:
-                    self.new_board[i] = 0  
-                else:
-                    self.new_board[i] = 1  
-            else:
-                if count == 3:
-                    self.new_board[i] = 1  
-        if sum(self.new_board) == 0:
-            self.is_running = False
-            showwarning(title='Игра Приостановлена', message=f'Все клетки мертвы\nВаш Max Score: {self.max_score}' )
-            return
-        if self.board == self.new_board:
-            self.is_running = False
-            showinfo(title='Игра Приостановлена', message=f'Стабильная конфигурация\nВаш Max Score: {self.max_score}')
-            return
-        for i in range(2025):
-            if self.new_board[i] == 1:
-                self.canvas.itemconfig(self.rects[i // 45][i % 45], fill=self.color_alive)
-            else:
-                self.canvas.itemconfig(self.rects[i // 45][i % 45], fill=self.color_dead)
 
+        next_board = []
+        for i, alive in enumerate(self.board):
+            neighbors = self.count_neighbors(i)
+            next_board.append(int(neighbors == 3 or (alive and neighbors == 2)))
 
-        self.board = self.new_board  
-        self.update_score()  
-        self.WINDOW.after(self.speed, self.logic_game_life)  
-    
+        stabilized = self.board == next_board
+        self.board = next_board
+        self.update_cell_colors()
+        self.update_score()
+        if not any(self.board):
+            self.pause_game()
+            showwarning(title='Игра приостановлена', message=f'Все клетки мертвы\nВаш Max Score: {self.max_score}')
+        elif stabilized:
+            self.pause_game()
+            showinfo(title='Игра приостановлена', message=f'Стабильная конфигурация\nВаш Max Score: {self.max_score}')
+        else:
+            self._schedule_tick()
+
     def update_cell_colors(self):
         for i in range(2025):
             color = self.color_alive if self.board[i] == 1 else self.color_dead
@@ -261,14 +260,14 @@ class GameOfLife:
 
     def start_game(self):
         self.is_running = True
-        self.WINDOW.after(self.speed, self.logic_game_life)  
+        self._schedule_tick()
 
     def pause_game(self):
         self.is_running = False
+        self._cancel_tick()
 
     def resume_game(self):
-        self.is_running = True
-        self.WINDOW.after(self.speed, self.logic_game_life)
+        self.start_game()
 
     def speed_up(self):
         self.speed = max(100, self.speed - 100)  
@@ -277,8 +276,10 @@ class GameOfLife:
         self.speed += 100  
 
     def reset_game(self):
+        self.pause_game()
         self.board = [0] * 2025
-        self.create_buttons()
+        self.update_cell_colors()
+        self.update_score()
 
     def save_preset(self):
         preset_data = {
